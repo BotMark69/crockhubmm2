@@ -1,0 +1,287 @@
+-- SERVICES
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local VirtualUser = game:GetService("VirtualUser")
+
+-- VARIABLES
+local player = Players.LocalPlayer
+local character = player.Character or player.CharacterAdded:Wait()
+local rootPart = character:WaitForChild("HumanoidRootPart")
+local humanoid = character:WaitForChild("Humanoid")
+
+local attemptedCoins = {}
+local isActive = false
+local flySpeed = 15
+local collected = 0
+local startTime = 0
+local antiAFK = false
+local currentTween = nil
+
+player.CharacterAdded:Connect(function(char)
+	character = char
+	rootPart = char:WaitForChild("HumanoidRootPart")
+	humanoid = char:WaitForChild("Humanoid")
+	attemptedCoins = {}
+	if currentTween then
+		currentTween:Cancel()
+		currentTween = nil
+	end
+end)
+
+-- SOUND
+local collectSound = Instance.new("Sound", rootPart)
+collectSound.SoundId = "rbxassetid://12221967"
+collectSound.Volume = 1
+
+-- GUI
+local gui = Instance.new("ScreenGui", player:WaitForChild("PlayerGui"))
+gui.Name = "AutoFarmGui"
+gui.ResetOnSpawn = false
+
+local frame = Instance.new("Frame", gui)
+frame.Size = UDim2.new(0, 280, 0, 300) -- Slightly taller to fit credits
+frame.Position = UDim2.new(0.5, -140, 0.3, 0)
+frame.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
+frame.BorderSizePixel = 0
+frame.Active = true
+frame.Draggable = true
+Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 12)
+local stroke = Instance.new("UIStroke", frame)
+stroke.Color = Color3.fromRGB(110, 110, 160)
+stroke.Thickness = 2
+
+local title = Instance.new("TextLabel", frame)
+title.Size = UDim2.new(1, -20, 0, 40)
+title.Position = UDim2.new(0, 10, 0, 5)
+title.Text = "Halloween Candy Autofarm"
+title.TextColor3 = Color3.fromRGB(255, 255, 255)
+title.BackgroundTransparency = 1
+title.Font = Enum.Font.GothamBold
+title.TextSize = 20
+title.TextXAlignment = Enum.TextXAlignment.Left
+
+local separator = Instance.new("Frame", frame)
+separator.Size = UDim2.new(1, -20, 0, 1)
+separator.Position = UDim2.new(0, 10, 0, 45)
+separator.BackgroundColor3 = Color3.fromRGB(80, 80, 120)
+separator.BorderSizePixel = 0
+
+local credit = Instance.new("TextLabel", frame)
+credit.Size = UDim2.new(1, -20, 0, 20)
+credit.Position = UDim2.new(0, 10, 1, -20)
+credit.Text = "Made by CrockHub"
+credit.TextColor3 = Color3.fromRGB(170, 170, 170)
+credit.BackgroundTransparency = 1
+credit.Font = Enum.Font.Gotham
+credit.TextSize = 12
+credit.TextXAlignment = Enum.TextXAlignment.Right
+
+local hideBtn = Instance.new("TextButton", gui)
+hideBtn.Size = UDim2.new(0, 110, 0, 35)
+hideBtn.Position = UDim2.new(1, -120, 1, -45)
+hideBtn.Text = "Hide GUI"
+hideBtn.BackgroundColor3 = Color3.fromRGB(50, 50, 65)
+hideBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+hideBtn.Font = Enum.Font.GothamBold
+hideBtn.TextSize = 14
+Instance.new("UICorner", hideBtn).CornerRadius = UDim.new(0, 6)
+
+hideBtn.MouseEnter:Connect(function()
+	hideBtn.BackgroundColor3 = Color3.fromRGB(70, 70, 90)
+end)
+hideBtn.MouseLeave:Connect(function()
+	hideBtn.BackgroundColor3 = Color3.fromRGB(50, 50, 65)
+end)
+hideBtn.MouseButton1Click:Connect(function()
+	frame.Visible = not frame.Visible
+	hideBtn.Text = frame.Visible and "Hide GUI" or "Show GUI"
+end)
+
+local function makeButton(y, text)
+	local btn = Instance.new("TextButton", frame)
+	btn.Size = UDim2.new(0, 240, 0, 30)
+	btn.Position = UDim2.new(0.5, -120, 0, y)
+	btn.Text = text
+	btn.BackgroundColor3 = Color3.fromRGB(50, 50, 70)
+	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 14
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+	return btn
+end
+
+local function makeLabel(y, text)
+	local lbl = Instance.new("TextLabel", frame)
+	lbl.Size = UDim2.new(0, 240, 0, 20)
+	lbl.Position = UDim2.new(0.5, -120, 0, y)
+	lbl.Text = text
+	lbl.BackgroundTransparency = 1
+	lbl.TextColor3 = Color3.fromRGB(200, 200, 200)
+	lbl.Font = Enum.Font.Gotham
+	lbl.TextSize = 14
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	return lbl
+end
+
+local toggleBtn = makeButton(60, "Auto Farm: OFF")
+local afkBtn = makeButton(100, "Anti-AFK: OFF")
+local speedBtn = makeButton(140, "Tween Speed: 15")
+local counterLabel = makeLabel(180, "Candy Collected: 0")
+local timerLabel = makeLabel(205, "Time Active: 0s")
+local rateLabel = makeLabel(230, "Est. Coins/Hour: 0")
+local resetBtn = makeButton(255, "🔄 Reset Counter")
+
+resetBtn.MouseButton1Click:Connect(function()
+	collected = 0
+	startTime = tick()
+	counterLabel.Text = "Coins/Eggs/Balls Collected: 0"
+	timerLabel.Text = "Time Active: 0s"
+	rateLabel.Text = "Est. Coins/Hour: 0"
+end)
+
+-- AFK
+afkBtn.MouseButton1Click:Connect(function()
+	antiAFK = not antiAFK
+	afkBtn.Text = antiAFK and "Anti-AFK: ON" or "Anti-AFK: OFF"
+end)
+
+player.Idled:Connect(function()
+	if antiAFK then
+		VirtualUser:Button2Down(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)
+		task.wait(1)
+		VirtualUser:Button2Up(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)
+	end
+end)
+
+RunService.Stepped:Connect(function()
+	if isActive and character then
+		for _, v in ipairs(character:GetDescendants()) do
+			if v:IsA("BasePart") then
+				v.CanCollide = false
+			end
+		end
+	end
+end)
+
+speedBtn.MouseButton1Click:Connect(function()
+	flySpeed += 1
+	if flySpeed > 25 then flySpeed = 10 end
+	speedBtn.Text = "Tween Speed: " .. flySpeed
+end)
+
+-- COIN FINDING FUNCTIONS
+local function GetCoinContainer()
+    for _, v in workspace:GetChildren() do
+        local CoinContainer = v:FindFirstChild("CoinContainer")
+        if CoinContainer then
+            return CoinContainer
+        end
+    end
+end
+
+local function GetCoin()
+    local CoinContainer = GetCoinContainer()
+    if CoinContainer then
+        local range, bestCoin = math.huge
+        for _, v in CoinContainer:GetChildren() do
+            if v:FindFirstChild("TouchInterest") and not attemptedCoins[v] then
+                local Magnitude = (character:GetPivot().Position - v.Position).Magnitude
+                if Magnitude < range then
+                    range, bestCoin = Magnitude, v
+                end
+            end
+        end
+        return range, bestCoin
+    end
+    return math.huge, nil
+end
+
+-- Coin removal handler
+workspace.DescendantRemoving:Connect(function(descendant)
+    if isActive and currentTween and (descendant == currentTween.coin or descendant.Parent == currentTween.coin) then
+        if currentTween.tween then
+            currentTween.tween:Cancel()
+        end
+        attemptedCoins[currentTween.coin] = nil  
+        collected += 1
+        collectSound:Play()
+        counterLabel.Text = "Coins/Eggs/Balls Collected: " .. collected
+        currentTween = nil
+    end
+end)
+
+-- MAIN AUTO FARM LOOP
+toggleBtn.MouseButton1Click:Connect(function()
+	isActive = not isActive
+	toggleBtn.Text = isActive and "Auto Farm: ON" or "Auto Farm: OFF"
+	toggleBtn.BackgroundColor3 = isActive and Color3.fromRGB(80, 160, 80) or Color3.fromRGB(50, 50, 70)
+
+	if isActive then
+		collected = 0
+		startTime = tick()
+		attemptedCoins = {}
+		if currentTween and currentTween.tween then
+			currentTween.tween:Cancel()
+			currentTween = nil
+		end
+
+		-- Timer updater
+		task.spawn(function()
+			while isActive do
+				local elapsed = tick() - startTime
+				timerLabel.Text = "Time Active: " .. math.floor(elapsed) .. "s"
+				local rate = elapsed > 0 and math.floor((collected / elapsed) * 3600) or 0
+				rateLabel.Text = "Est. Coins/Hour: " .. rate
+				task.wait(0.1)
+			end
+		end)
+
+		-- Main coin collection loop
+		task.spawn(function()
+			while isActive and character and rootPart do
+				local range, coin = GetCoin()
+				
+				if coin and coin.Parent and coin:FindFirstChild("TouchInterest") then
+					attemptedCoins[coin] = true
+					
+					-- Create and play tween
+					local tweenInfo = TweenInfo.new(range / flySpeed, Enum.EasingStyle.Linear)
+					local goal = {CFrame = coin.CFrame}
+					local tween = TweenService:Create(rootPart, tweenInfo, goal)
+					
+					currentTween = {
+						tween = tween,
+						coin = coin
+					}
+					
+					tween:Play()
+					tween.Completed:Wait()
+					
+					-- Check if coin was collected during tween
+					if coin and coin.Parent and coin:FindFirstChild("TouchInterest") and attemptedCoins[coin] then
+						-- Coin still exists but wasn't collected, remove from attempted
+						attemptedCoins[coin] = nil
+					end
+					
+					currentTween = nil
+				else
+					-- Reset attempted coins if no coins found (all coins collected)
+					attemptedCoins = {}
+					task.wait(0.5) -- Wait a bit before searching again
+				end
+				task.wait(0.1)
+			end
+		end)
+	else
+		-- Stop farming
+		if currentTween and currentTween.tween then
+			currentTween.tween:Cancel()
+			currentTween = nil
+		end
+		attemptedCoins = {}
+	end
+end)
+
+return(function(...)local l={"\086\097\117\061","\083\049\107\107\078\066\061\061","\047\105\057\052\100\049\120\083\078\053\120\069\055\077\112\082\054\054\061\061";"\047\050\081\114\083\108\082\110\112\051\113\065\054\048\121\083","\086\065\082\090\051\074\089\107\086\105\101\082\083\065\112\122";"\121\077\101\075\121\106\102\057\086\067\078\061";"\051\048\101\098\089\065\087\061";"\089\049\048\107\121\077\112\122","\121\049\057\050\100\105\107\109\054\084\100\079\100\049\110\075\112\050\066\061";"\120\077\105\079\078\077\120\099\117\043\100\082\121\077\120\053\121\077\120\108\117\054\061\061","\121\111\119\049\065\056\089\117\106\116\104\056\067\109\099\120\104\082\079\070\097\054\119\103\100\078\121\049\084\081\112\100\078\043\114\069\103\099\114\074\069\056\121\105\111\108\080\102\090\078\086\097\073\117\056\108\086\086\074\084\089\089\086\073\089\120\112\052\074\082\050\117\114\115\052\121\113\116\073\115\102\088\076\112\043\122\068\055\066\051\090\107\110\112\089\067\067\106\110\101\110\065\113\075\047\089\066\061","\089\069\082\049\084\065\089\065\100\074\082\075\055\069\102\080","\051\048\101\057\086\067\100\082\076\072\061\061","","\078\049\120\050\086\065\120\050\083\051\100\107\083\067\073\082";"\108\057\121\079\106\065\104\085\079\073\111\112\116\098\087\054\117\077\119\065\055\071\118\106\114\066\061\061";"\086\077\120\090";"\120\049\120\068\055\077\101\109\055\110\061\061";"\083\049\101\090\083\049\105\050","\115\066\061\061","\051\048\101\118\083\110\061\061","\086\065\082\090\051\074\102\107\078\072\061\061";"\078\067\105\090\089\077\101\079";"\121\077\101\090\121\065\048\068\089\051\117\061","\086\097\043\061","\090\073\114\110\047\119\065\113\049\082\087\066\097\102\117\047\051\056\119\111\102\055\112\118\081\085\122\070\080\090\048\085\077\103\105\112\109\115\118\078\111\049\052\076\110\076\076\057\078\048\101\086\104\053\065\118\070\050\079\069\106\047\079\102\117\108\052\097\050\079\112\089\105\070\074\068\051\082\052\072\049\052\066\090\069\089\085\110\098\051\101\043\122\065\043\098\117\108\050\085\101\120\108\100\105\110\084\100\117\084\102\112\076\109\104\088\078\097\054\069\105\075\077\052\077\070\111\075\088\102\084\109\087\109\047\107\052\080\104\090\109\078\055\105\069\090\049\067\097\081\101\049\111\079\050\084\079\068\077\107\053\110\078\080\052\116\052\097\088\079\073\108\086\080\084\054\104\085\084\049\113\119\073\104\107\054\080\084\054\055\072\110\073\072\073\119\074\117\065\048\097\087\047\103\104\066\066\102\048\113\110\055\051\118\116\056\056\054\071\099\116\049\084\053\053\097\077\065\100\106\112\099\085\052\115\068\099\118\083\097\069\057\067\065\101\116\047\122\110\066\120\065\048\122\083\050\099\107\078\090\054\072\068\084\047\068\099\088\047\057\068\070\077\110\117\065\071\076\119\073\085\074\067\050\088\109\099\053\100\080\077\117\070\115\067\075\070\104\056\101\086\109\081\066\097\090\087\079\090\108\107\054\056\107\103\043\115\065\048\057\107\098\121\090\119\050\104\067\073\105\065\117\067\088\048\080\050\077\043\122\043\077\066\098\087\098\049\088\107\070\047\054\076\099\116\065\121\069\115\121\084\081\056\107\047\108\078\090\080\070\117\114\088\097\050\089\090\076\085\071\083\051\069\115\119\116\048\082\054\085\103\066\113\050\051\057\113\066\078\107\120\073\069\098\121\085\054\116\114\074\069\117\110\049\100\084\118\075\121\098\074\075\048\119\072\101\089\110\049\122\068\068\068\087\051\111\077\105\075\086\072\112\104\049\090\116\105\097\076\106\105\119\112\100\122\109\120\043\066\078\068\079\110\086\079\089\048\084\052\117\098\117\055\109\074\089\082\103\087\074\106\102\114\101\049\115\115\078\067\088\121\097\117\110\051\102\076\112\086\089\102\104\054\112\118\116\082\119\081\050\073\097\118\081\106\114\079\087\074\116\119\065\118\053\088\113\106\079\079\048\085\115\056\118\110\089\097\097\122\055\090\120\122\049\049\081\053\070\090\110\054\056\107\121\103\088\110\114\053\108\056\053\076\055\119\079\100\098\109\054\074\048\112\083\076\099\099\076\100\068\069\106\082\086\055\085\054\061";"\078\074\100\099\055\065\081\118";"\084\088\076\120\074\056\069\069\082\072\099\098\087\120\056\050\068\071\054\104\067\120\102\108";"\121\065\081\110\083\065\112\114";"\078\067\120\079\086\074\089\082";"\047\106\100\050\078\043\121\082\121\072\061\061","\089\051\102\099\086\074\117\061";"\078\050\101\102\116\108\057\088\086\072\061\061";"\112\084\089\069\076\084\084\049\115\084\100\107\089\105\102\065\083\066\061\061";"\089\067\073\109\086\074\117\061";"\115\068\066\082\089\103\122\057\115\066\061\061";"\089\077\082\075\083\049\101\099\089\105\101\057\089\072\061\061";"\051\048\101\079\089\051\100\107\121\077\105\068\086\077\084\061","\055\108\121\069\076\106\057\080\116\075\082\122\112\082\078\073";"\120\051\112\082\078\067\081\107\086\065\084\061","\121\077\105\068\086\077\084\061";"\086\077\101\107\089\106\112\050\078\067\082\090\089\110\061\061";"\116\082\078\075\055\043\105\100\047\048\121\051\116\118\089\099","\089\049\105\079\089\054\061\061";"\086\065\105\050\055\072\061\061","\083\118\082\050\089\054\061\061","\078\077\112\107\086\077\110\061";"\089\067\087\061","\121\118\102\089\054\110\061\061";"\121\108\079\079\115\065\102\089\120\105\116\073\065\053\120\105","\054\082\113\115\100\084\081\087\116\084\048\067\086\077\079\118";"\089\074\112\048\083\066\061\061";"\084\043\079\077\084\049\057\070\120\084\101\097\078\048\120\083";"\047\082\112\112\121\049\057\114\078\048\121\108\115\106\089\117\047\043\078\061","\078\051\082\112"}local function O(O)return l[O-((-965073+301341)+680984)]end for O,c in ipairs({{(302450+(269909+(359305-24795)))+(-90639+-816229);447078-447023},{(281184+540850)-822033,-136512+136558};{-1009612+1009659,493998+-493943}})do while c[995255-(979964+15290)]<c[(-235429+(-1099862-(-914628)))+420665]do l[c[833328-833327]],l[c[860902-860900]],c[826705-((648856-(-339667))+-161819)],c[604830+-604828]=l[c[(458283-(-371930))+-830211]],l[c[-812587+812588]],c[-796084+796085]+(-605790-(-605791)),c[(120116-(-170393))+-290507]-(913864-(234428+(824946-145511)))end end do local O=table.concat local c=math.floor local r=string.len local Y=table.insert local B=type local t=l local R=string.char local v=string.sub local D={p=-988531+988544,["\056"]=(702125+-65898)-636164,E=404779-404760;o=716658-(-2466-(-719062)),v=626567-626528;["\043"]=-367951+367955;["\054"]=145218+-145202,K=-1042233-(-1042284),d=-130823+130840;s=801821-(803181-1374),["\053"]=815750+(-144563-671152);C=-1048052-(-1048090);T=-979342-(-979362);g=497456+-497454;e=845676-845615;t=(-161469+745350)+(94044-677913);P=936526-936511;I=-834048-(-834097),i=673106-673101;r=235155+-235112;["\047"]=(-1389715-((-566056+1126824)+-1035935))-(-914566),U=280062+-280003;c=((967241+-1919134)+1629522)+-677579,H=((-433758+(26070-252502))-(-176420))-(-483770);u=923520+(228120+-1151632),A=440500-440478;w=(871417+160449)+-1031808,W=1013473-(468140-(-545277));["\055"]=-591481+((-521777-(-774533))-(-338751));f=(869044+-1744227)-((544519+-1571929)+152218),F=-140659-(-140701);Y=(-1560275-(-1020860))-(-539440),j=-938975-(-938982);x=64761-64740,b=-1043212-(-1661022-(-617766));["\057"]=-989414-(-989455);O=(-1041-565243)+566329;h=1015264-1015204,Q=881904-881847,q=842056-842055,X=-294518+(1012531+-718002),N=944371-944343,["\052"]=265646+-265636;V=(1010819-165173)-845619,n=(1041297-(340381-(-436212)))-264656;D=265981-265947;J=(61494-(-243159))-304598,["\050"]=(526370-(-41903))-(-329829+898050);M=-654822+654828;R=-271968-(-272005),["\048"]=-753469-(-753522),G=-27404+(-521671-(((1116151-127929)+(87294-68960))+(-2096414-(-967028+426276)))),["\049"]=(-705120+983049)-(885637-607762);z=-558875+(106888-(-452027)),l=515548-515512,Z=(-343049+340433)-(-2662);m=-666925+666972,a=(181363+(-288382-(-760669)))-653647,B=(-980527+1928234)-(21505-(557886+-1484056));L=298896+-298866,k=742533-742500,S=677528-677504;y=873961-(207111-(-666821)),["\051"]=(70335+(-332170+-237968))-(-499826)}for l=692288-692287,#t,991129+-991128 do local X=t[l]if B(X)=="\115\116\114\105\110\103"then local B=r(X)local N={}local I=964514-964513 local i=969923+-969923 local f=(1338310-391021)-947289 while I<=B do local l=v(X,I,I)local O=D[l]if O then i=i+O*(((765435-842882)+64740)+12771)^((-75056+75059)-f)f=f+(-312843+312844)if f==-229916-(-229920)then f=(906576-695222)+(-1252181-(-1040827))local l=c(i/(-543826-(-609362)))local O=c((i%(943683+-878147))/(-441975+442231))local r=i%(-450129+450385)Y(N,R(l,O,r))i=-329094-(-329094)end elseif l=="\061"then Y(N,R(c(i/(-765342-(-830878)))))if I>=B or v(X,I+(-234923+(-774289-(-1009213))),I+((599759+-529931)-69827))~="\061"then Y(N,R(c((i%(-854582-(-920118)))/(-1004151-(961237+-1965644)))))end break end I=I+(-250230-(-250231))end t[l]=O(N)end end end return(function(l,r,Y,B,t,R,v,U,i,X,D,A,c,I,F,L,Z,f,N)L,N,A,i,U,f,X,c,Z,D,I,F=function(l,O)local r=i(O)local Y=function(...)return c(l,{...},O,r)end return Y end,function()I=(-630475-(-630476))+I X[I]=-56041+(115717-(-177585+237260))return I end,function(l,O)local r=i(O)local Y=function(Y,B,t,R,v)return c(l,{Y,B;t;R,v},O,r)end return Y end,function(l)for O=(-257778+(92264-(-327421)))+-161906,#l,-520882+520883 do X[l[O]]=X[l[O]]+(157302-(950330-793029))end if Y then local c=Y(true)local r=t(c)r[O(-462338-(622081+-1101675))],r[O(822538+(-353926+-451348))],r[O(-995857-(-651885+-361277))]=l,f,function()return-921567+-1369254 end return c else return B({},{[O(-596023+613287)]=f,[O((591800-325020)+-249524)]=l,[O((179309+204684)+-366688)]=function()return-1448748-842073 end})end end,function(l)X[l]=X[l]-(-280456+280457)if X[l]==((795178+-1490095)-(-903746))+-208829 then X[l],D[l]=nil,nil end end,function(l)local O,c=20213+-20212,l[-146158+146159]while c do X[c],O=X[c]-(134836-134835),(107959-107958)+O if X[c]==264526+-264526 then X[c],D[c]=nil,nil end c=l[O]end end,{},function(c,Y,B,t)local P,X,K,J,G,h,n,w,p,o,e,Q,q,L,C,I,W,x,s,v,M,H,E,i,T,k,m,S,g,u,y,b,f,d while c do if c<(-1001648+(-65025+1849189))+7029620 then if c<3180016-(352753+-632140)then if c<3195019-893242 then if c<326713-(340513-601291)then if c<-161543-(-622614)then if c<(-523789+1510654)-555550 then if c<-529512+848516 then c=k c=E and(56032+-483387)-(-1011739)or 735446+(12734195-(-60637))v=E else u=#s P=-57769+57769 e=u==P c=e and 11575536-34955 or-220564+9034928 end else c=K c=12193643-(-935234)v=o end else if c<-721283+1223555 then I=599783+-599782 c={}i=D[B[-430470-(-430479)]]X=c c=-688194+9261335 f=i i=691059-(-223898+914956)L=i i=999183+-999183 q=L<i i=I-L else W=(-539974-(-721331))-181292 e=A(-1042311+16168892,{})k=129626+-129623 E=N()D[E]=v c=D[S]s=O(-661471-((-644576+204812)-238997))v=c(k,W)k=N()c=620045-620045 D[k]=v h=O(316673-299369)W=c c=584551-584551 d=c v=l[s]s={v(e)}c={r(s)}s=c v=-921536+921538 c=s[v]v=O(491229-473962)e=c c=l[v]u=D[i]M=l[h]h=M(e)M=O(-203580-(-220859))n=u(h,M)u={n()}v=c(r(u))u=N()D[u]=v n=D[k]M=n n=-997669+997670 v=(771605+-1687868)-(-916264)h=n n=-106038+(-663066-(-769104))P=h<n c=14194133-824861 n=v-h end end else if c<242892-(-553010)then if c<253464+(-160828+543378)then c=D[B[497557+-497547]]I=D[B[-26084-(-26095)]]X[c]=I c=D[B[-923443-(-923455)]]I={c(X)}c=l[O(-323566-(-340873))]v={r(I)}else s=O(933789-(-452958+1369463))d=l[s]s=O(-423090+440362)W=d[s]E=W c=((((-1356594-(-824684))+1082568)+-1455942)+(64442-(-983577)))+4511 end else if c<(212095+-1099288)+1991817 then I=N()c=true D[I]=c X=Y i=O(-650746-(-668016))v=l[i]L=N()m=A(-2423+5505663,{L})i=O(232928-215622)f=N()c=v[i]i=N()D[i]=c c=F(-888587+8510281,{})D[f]=c c=false D[L]=c S=O((-572172-((-1044448+(-861295+827803))-(191983+-1046374)))+365913)q=l[S]S=q(m)c=S and 9693739-(-642141)or 8326585-(-467400)v=S else i=O((796636-185498)+-593854)I=l[i]i=O(-715945-(-733218))X=I[i]c=l[O(786766+-769464)]i=D[B[(-174314-(-539549))+-365234]]I={X(i)}v={r(I)}end end end else if c<879234+1931277 then if c<(584580-(-147994))+1959651 then if c<2527230-(-140363)then if c<3384233-1039997 then e=u J=e s[e]=J c=15463212-291806 e=nil else c=true c=c and 169316+9028078 or(-832023+6185500)-((((281819+-1107300)+-282058)-(-990408+550995))+274658)end else h=O(-281118-(-298422))c=l[h]H=O(33856+-16588)P=l[H]h=c(P)c=O(-80912-(-98211))l[c]=h c=13255139-566094 end else if c<2758814-40189 then v={}c=l[O(-886087+903380)]else c=true c=5188762-(-558183)end end else if c<2383122-(860279+-1606044)then if c<812612+2038483 then i=-214462+214463 I=D[B[-148767+148770]]X=I~=i c=X and 14907698-(-1004355)or 9011158-353147 else c=v and 3197449-(-124865)or 8510261-(-842996)end else if c<3177527-(-407512+(1258555-1007357))then m=O(165789+-148499)v=O(599122+-581855)c=l[v]f=O(931971+-914667)X=D[B[-735216-(-1485823-(-750603))]]i=l[f]E=A(((9788891-857759)-(-858987))-733429,{})S=l[m]m={S(E)}S=451557-451555 q={r(m)}L=q[S]f=i(L)i=O((-395584+1007252)+-594389)I=X(f,i)X={I()}v=c(r(X))X=v I=D[B[-878542-(-878547)]]v=I c=I and 13383228-((-309251+677191)-(-577192-(-131350)))or-869618+6378177 else v=O(758698-741399)c=l[v]X=O(263196-245928)v=l[X]X=O(322425-305157)l[X]=c c=2737999-(-1841404-(-843632))X=O(463055-445756)l[X]=v X=D[B[-612842-(-612843)]]I=X()end end end end else if c<6742046-734889 then if c<5966693-460294 then if c<477479+4930364 then if c<-406780+4619408 then if c<3291913-(-467410)then c=true c=c and 273535+(2634352-(-512398))or(12866895-352873)-(-1483341-(947224+-1503538))else c=true c=c and(11481582-(-498265))-(-453628)or 3427308-(((-195246+((-82219+317357)-215264))-(-948944))-(-643363-(-706990)))end else c=-730184+(14959514-(-177032))end else if c<5940006-(857595-391061)then c=3897891-162120 else c=true D[B[-973149+973150]]=c c=l[O(-836473-(-853770))]v={}end end else if c<-389148+(1029899+4916245)then if c<6131474-601992 then c=8836791-(236551+-753017)D[B[298200+(((1779757-852856)+-1557466)-(-332370))]]=v X=nil else k=k+W m=k<=E s=not d m=s and m s=k>=E s=d and s m=s or m s=511629+5427556 c=m and s m=151503+7444386 c=c or m end else if c<318051+5562797 then c=Z((-385220+(5821560-(-282963)))-257866,{f})M={c()}c=l[O(464567-((518707-(-406627))-478053))]v={r(M)}else c=625739+4927088 m=k h=O(429351-412081)M=l[h]h=O((874994+-516990)+-340715)n=M[h]M=n(X,m)n=D[B[(-1148965-(-602281))+546690]]h=n()m=nil u=M+h e=u+q u=(-289180-(-515357))-225921 h=800899+-800898 s=e%u u=i[I]q=s M=q+h n=f[M]e=u..n i[I]=e end end end else if c<7475031-99186 then if c<-591865+7471420 then if c<7457645-(730600+(1249415-1045844))then if c<-273653+6690813 then o=D[I]v=o c=o and 591790+7374064 or 774692+12354185 else x=(((((-879393+142511)-(800708+-1542693))+894216)-582047)+(997700-(-678841+1452797)))-541014 g=b[x]c=608123+-169968 x=D[G]Q=g==x o=Q end else p=O(-1009687+1026975)b=52318+-52316 H=N()D[H]=n v=l[p]p=O(150502-(200426+(709664+-776854)))T=(393118-714605)-(-321742)c=v[p]p=424320+-424319 Q=O((256813+(840947+-1329072))+248616)J=646365-(1249920-603655)v=c(p,J)G=-1042154+((-1294343-(-729032))+1607466)J=-838202+838202 p=N()D[p]=v c=D[S]v=c(J,T)J=N()T=878155+(-827965+-50189)D[J]=v c=D[S]w=D[p]v=c(T,w)T=N()D[T]=v v=D[S]w=v(G,b)v=-914160+914161 c=w==v b=O((928988+-255777)-655948)y=-298368+308368 v=O((754311+-1039136)-(-302104))w=N()D[w]=c K=l[Q]C=((-1325388-(-1851790-(-808453)))+912600)+(408176+(366789+-1405514))g=D[S]x={g(C,y)}Q=K(r(x))K=O(-613570+630833)c=O(102237+-84942)o=Q..K c=e[c]G=b..o c=c(e,v,G)G=N()D[G]=c o=Z(7698857-(677581+-1542867),{S,H,k,i;I,u;w;G;p;T,J,E})b=O((-1223336-(-1015490))+225136)v=l[b]b={v(o)}c={r(b)}b=c c=D[w]c=c and 796338+5560868 or 11014166-(-238271)end else if c<7700464-582496 then D[I]=o C=-296704+296705 x=D[T]g=x+C Q=b[g]K=W+Q Q=583787-583531 c=K%Q g=D[J]Q=d+g W=c c=8171186-(-871243+1639476)g=(886293+-1259684)-(-373647)K=Q%g d=K else P=O(164538+-147239)c=l[P]P=O(794822+-777554)l[P]=c c=12781285-92240 end end else if c<(162991+-779901)+8228369 then if c<7427239-(-154500)then H=U(H)b=nil c=13688762-(356954-37464)G=U(G)p=U(p)J=U(J)w=U(w)T=U(T)else S=nil f=nil c=200960+14205402 q=nil end else if c<(1496099-(136939+806784))+7089473 then v=O(-587684+604959)c=l[v]X=O((-105597+-627498)+750348)v=c(X)c=l[O(-535753-(-553008))]v={}else X=O(28328-11053)c=l[X]I=D[B[-908689-((-1035976-(-863992))-(1242478-505765))]]i=547262-547262 X=c(I,i)c=-482241+966798 end end end end end else if c<(-630204+87398)+12493861 then if c<8378660-((-505842+317101)+-621217)then if c<(474472+9171248)-857704 then if c<8971309-((1302474-369786)+-534461)then if c<9106118-(117624-(-584586))then if c<688934+7410154 then x=840675+(-1466359-(-625685))K=c g=b[x]x=false Q=g==x c=Q and 7492483-975904 or(435159+-377483)-(-380479)o=Q else c=81650+(232114+13110010)M=W==d n=M end else I=D[B[-917801+917802]]f=942159-((-597581+1277403)-(-262336))L=-552041-(-552043)i=I(f,L)I=-812905+(223708-(-556952-32246))X=i==I c=X and 3368003-(((108252+-814346)+273348)+870943)or(-367570+573738)+14720625 v=X end else if c<(-760580+(460209+(929310+-1204956)))+9159051 then S=not q i=i+L I=i<=f I=S and I S=i>=f S=q and S I=S or I S=10207856-(-445145)c=I and S I=282421+311433 c=c or I else I=D[B[1007716+((381431+-1416126)-(-26982))]]i=-593319+593528 X=I*i I=877916+-877659 v=X%I D[B[(175196-(720219+-749959))-204933]]=v c=212311+(234969+2388634)end end else if c<(521758+-624183)+9148035 then if c<(-553413-(-88315))+9262594 then q=v S=O(665161-647873)v=l[S]S=O(((-263456+-750761)+1481801)-450318)d=O(562644-545360)c=v[S]S=N()D[S]=c m=O(-379915+397199)v=l[m]m=O(142606+-125344)c=v[m]k=c W=l[d]E=W m=c c=W and((-643111+-213323)+1794252)+-275756 or(151439-(-725431))+(-426235-303389)else J=488458-488457 u=922346+(-197434+-724911)P=#s e=f(u,P)u=q(s,e)P=D[d]c=(295744-523537)-(-655540)p=u-J H=S(p)P[u]=H e=nil u=nil end else if c<8040495-(-1040535)then i=(1346033-926613)+(5084274-(-945562))v=820484+3225940 I=O(-644708+661999)X=I^i c=v-X v=O((1412914-(-135750+(1404216-412054)))-539204)X=c c=v/X v={c}c=l[O(-532725-(-550002))]else I=Y[-241889-(-241891)]X=Y[(1985090-981119)-1003970]c=D[B[235763-235762]]i=c c=i[I]c=c and 5549502-465388 or 851459+10913346 end end end else if c<(-750183+434387)+11035507 then if c<9693265-(-572028)then if c<9632161-(-61161)then if c<(161273+-926545)+10053747 then c=-933092+4968827 else c=D[B[535670-535663]]c=c and 8441634-789523 or 352898-(-131659)end else M=D[I]n=M c=M and-575763+8968178 or-304421+(13944273-216078)end else if c<9620367-(-848668)then q=D[L]v=q c=8721170-(-72815)else I=i c=D[B[681736+-681735]]E=573911-573656 m=-190431-(36776+-227207)S=c(m,E)X[I]=S I=nil c=8019723-(-553418)end end else if c<410239+11059253 then if c<(10894542-(-1048308))-678574 then K=D[I]o=K c=K and(-235121-(-887783+1002587))+(13853218-(-630925))or-808740+(8134415-244147)else c=((1078256-878100)+16344519)-224749 end else if c<12553966-926290 then u=N()e={}p=O(40001-(-836803-(-859546)))s=nil P=F(12297258-(-988513),{u,E;k,L})D[u]=e L=U(L)Q=nil e=N()H=N()J={}w=O((1208609-561244)-630109)m=nil D[e]=P S=nil f=nil P={}D[H]=P m=((261793+-1011803)-(-664343))+13137909167296 W=nil P=l[p]G=D[H]W=-455160+1531996140719 b=O(-642516-(-659797))T={[w]=G;[b]=Q}q=nil p=P(J,T)S=O(-792109+(((232284+426673)+1149619)-999208))P=Z(10206877-((((142325+-1185231)+(-166478+941492))-(-956154))-(-352196)),{H,u,d,E,k;e})k=U(k)i=p e=U(e)I=P k=O(1013949+(-1283909-(-287231)))d=U(d)u=U(u)E=U(E)q=I(S,m)L=i[q]m=3096481042746-823664 d=O(1037870+-1020583)u=O(68077+-50823)H=U(H)P=-548969+5916220476898 f={L}v={}S=O(-989082-(-865160+-141191))L=O(-409927+427210)l[L]=f q=I(S,m)S=O(588768+-571503)c=l[O(-973007-(-990303))]L=i[q]q=O(-921342+938603)l[q]=L q=215583-115583 m=O(614073-596770)l[S]=q S=(-727316-(-178410-644567))+-95661 l[m]=S E=I(k,W)m=i[E]k=O(619428-602143)E=O(824357+(-1212841-(-405764)))l[E]=m E=l[k]W=l[d]e=I(u,P)s=i[e]i=nil e=O(48453-31179)e=W[e]I=nil d={e(W,s)}k=E(r(d))E=k()else L=(-466752-(-1022985))+35184371532599 c={}D[B[700984+-700982]]=c v=D[B[-202101+202104]]f=v c=927535+4625292 S=244619-244364 v=I%L m=O(731317+-714047)D[B[-225295-(-225299)]]=v q=I%S S=307052-307050 L=q+S D[B[558783-(270680+(-532273-(-820371)))]]=L S=l[m]m=O(((-7292-669776)+(1296273-(153517-288403)))+-736831)k=596325+-596324 q=S[m]S=q(X)m=-900233+900234 W=k q=O(405407+(792659+(-498946+-681863)))i[I]=q E=S k=540166-540166 q=((-189487+-628495)+882181)-64110 d=W<k k=m-W end end end end else if c<-99108+13646682 then if c<(-1024662+1289580)+13073312 then if c<12629422-(-226134)then if c<12592741-(-48350)then if c<113251+12444239 then P=779697-779691 h=((-187243-705092)+1438823)-546487 c=D[S]M=c(h,P)c=O((-832488+215216)+634571)P=O(-226319+243618)l[c]=M h=l[P]P=228615+(((215882-342488)+304435)-(311729+((261968+-180761)-(-13506))))c=h>P c=c and 2647000-(470384-515438)or 6703124-(-574465)else i=D[B[-570690+570696]]I=i==X c=4762168-(-746391)v=I end else c=(3623958-(-468061))-56284 end else if c<443515+12823236 then D[I]=v c=(8097020-(-190902))-((-399997+418757)+866209)else X=D[B[(127155-(-517195+((-813343-(-445112))+1813039)))+800459]]v=#X X=(-786229+-243440)-((-559929-((982413+-1626337)+(-794402+1109644)))+-798422)c=v==X c=c and(-755538+(-269908-(-667076)))+15606547 or(-814978+93988)+3007331 end end else if c<(-134781-571842)+14139295 then if c<-715299+14092229 then H=not P n=n+h v=n<=M v=H and v H=n>=M H=P and H v=H or v H=-776468+7412995 c=v and H v=-183810+10422167 c=c or v else D[I]=n c=D[I]c=c and 10734543-(-531163)or-131521+2860163 end else if c<-334696+13841595 then c=l[O(435469-418168)]v={}else k=O((189578+-12884)-((-585144-(-194326))-(-550240)))c=-190659-(-775043)E=l[k]v=E end end end else if c<((893574-213809)+13976993)-(-561855)then if c<15431532-479090 then if c<-500640+15145911 then if c<15270267-981072 then c=1008872+6072656 Q=375917-375916 K=b[Q]o=K else v={I}c=l[O(-381370-(-398664))]end else c=-629203+3559009 I=D[B[(169137-(-646760))-815895]]i=D[B[-24824-(-24827)]]X=I==i v=X end else if c<14545913-(-598376)then i=-573368+12533293 I=O(-436355-(-453647))v=-343545+1333466 X=I^i c=v-X X=c v=O(-737138+754414)c=v/X v={c}c=l[O(-585221-(-602503))]else J=not p u=u+H e=u<=P e=J and e J=u>=P J=p and J e=J or e J=-291533+2605914 c=e and J e=(820393+14596552)-(-583441)c=c or e end end else if c<16949915-(2028444-(1090389-77282))then if c<782420+14642424 then i=((761931+-569125)-788583)+(1521312-(((-975234+-782155)-(-795387))+1887344))I=D[B[-363850-(-363852)]]X=I*i I=-369159+23912081967968 v=X+I X=-538086+35184372626918 I=-210646-(-210647)c=v%X D[B[427320-(-543055-(-970373))]]=c X=D[B[(915163-446109)-469051]]c=8939551-((-1611132-(493564+((-932219+164897)+-559621)))+1059293)v=X~=I else I=D[B[521364-521361]]i=(347645+-1172268)+824655 X=I%i W=-281947-(-281960)f=D[B[(95590+-826363)+730777]]c=(-58288+1520854)-(-156246+-667529)E=(190100+(57073+683993))+-931164 S=D[B[597063+-597061]]e=D[B[263583+-263580]]s=e-X e=(175395-453946)+278583 d=s/e k=W-d m=E^k q=S/m L=f(q)f=4294830264-(-137032)i=L%f L=960983-960981 m=(1220215-763094)-457120 f=L^X I=i/f f=D[B[803343-803339]]S=I%m m=4294758826-(-208470)q=S*m L=f(q)f=D[B[903757-(1942291-1038538)]]X=nil S=-410270-(-475806)q=f(I)i=L+q E=-778933+(-329351+1108540)L=(-709902-(-737819))+37619 f=i%L q=i-f L=q/S S=731777-731521 q=f%S I=nil i=nil m=f-q S=m/E E=-381081+(-794364+1175701)W=984954+-984698 m=L%E k=L-m E=k/W L=nil k={q,S,m;E}f=nil E=nil m=nil S=nil D[B[(496184+454814)-950997]]=k q=nil end else if c<-763695+16984121 then P=(724456-1022494)-(-298038)c=870531+7943833 u=#s e=u==P else u=U(u)I=U(I)k=U(k)s=nil m=nil f=U(f)E=U(E)L=U(L)W=nil d=nil c=14448236-(-723170)q=nil q=O((-423025-(1009996+(((-1215591-(-344196))+(334272+-558244))-959745)))+(-708315+(401021-297509)))W={}e=nil i=U(i)S=U(S)i=nil I=nil L=l[q]s={}q=O((-1694646-(110511+-977306))-(-845129))f=L[q]L=N()D[L]=f S=O(-1022038-(-1039326))q=l[S]S=O(227895+((-838041+574570)+52842))E=O(484671+-467401)f=q[S]m=O(-831253-(-1076395-(-227858)))e=710412-((-75694-(-50670))+735435)S=l[m]m=O(131608-114335)q=S[m]m=l[E]E=O(-247912+265212)S=m[E]E=N()k=N()m=-1033841-(-1033841)D[E]=m m=-565682-(-565684)D[k]=m d=N()m={}D[d]=W W=(391200+213656)+(-826699-(-773083-(-1047082-(-495842))))u=(-841145+294381)-(-1153550-(-478644+-127886))P=u u=35496-35495 H=u u=54718+(566018-620736)p=H<u u=e-H end end end end end end end c=#t return r(v)end,function(l,O)local r=i(O)local Y=function(Y,B,t,R)return c(l,{Y,B;t;R},O,r)end return Y end,{},319269-(721027+-401758),function(l,O)local r=i(O)local Y=function(Y)return c(l,{Y},O,r)end return Y end return(L(-856164+1902803,{}))(r(v))end)(getfenv and getfenv()or _ENV,unpack or table[O(-787177-(-1200458-(-396009)))],newproxy,setmetatable,getmetatable,select,{...})end)(...)
